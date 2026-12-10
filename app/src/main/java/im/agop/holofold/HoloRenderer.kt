@@ -35,8 +35,9 @@ class HoloRenderer : GLSurfaceView.Renderer {
     @Volatile var modelIndex = 0          // Models.NAMES index; == NAMES.size → loaded .obj
     @Volatile var pendingObj: FloatArray? = null
     @Volatile var tracking = true
-    @Volatile var fixedH = 220f          // eye height above the table, mm (tracking off)
-    @Volatile var fixedD = 300f          // eye distance in front of the hinge, mm (tracking off)
+    @Volatile var depthScale = 1f        // user correction of the estimated eye distance
+    @Volatile var fixedH = 240f          // eye height above the table, mm (tracking off)
+    @Volatile var fixedD = 360f          // eye distance in front of the hinge, mm (tracking off)
     @Volatile var faceSeen = false
     @Volatile private var dragDeg = 0f
     @Volatile private var lastDrag = 0L
@@ -50,7 +51,6 @@ class HoloRenderer : GLSurfaceView.Renderer {
     private var hinge = 115f
     private var yaw = 25f
     private var fresh = false
-    private val flt = arrayOf(OneEuro(), OneEuro(), OneEuro())
     private var lastFold = 0f
     private var lastWall = 0f
     private var lastFloor = 0f
@@ -75,8 +75,29 @@ class HoloRenderer : GLSurfaceView.Renderer {
     private val tr = FloatArray(16)
 
 
+    // head in camera space, mm: x right in the frame, y down the frame, z along the optical axis.
+    // Filtered once per camera frame. Distance comes from a few pixels of eye spacing and is far
+    // noisier than the sideways position, so it is smoothed much harder (as duo-holo does).
+    private val fx = OneEuro(1.0f, 0.03f)
+    private val fy = OneEuro(1.0f, 0.03f)
+    private val fz = OneEuro(0.3f, 0.005f)
+    @Volatile private var head: FloatArray? = null
+    private var sampleAt = 0L
+
     fun onFace(s: FaceTracker.Sample?) {
-        if (s != null) { face = s; faceAt = SystemClock.uptimeMillis() }
+        if (s == null) return
+        val now = SystemClock.uptimeMillis()
+        val depth = s.fx * ipd / s.ipdPx * depthScale
+        if (depth < 120f || depth > 1600f) return
+        val dt = if (sampleAt == 0L || now - sampleAt > 700) 0f else (now - sampleAt) / 1000f
+        if (dt == 0f) { fx.reset(Float.NaN); fy.reset(Float.NaN); fz.reset(Float.NaN) }
+        sampleAt = now
+        val x = fx.f((s.cx - s.w / 2f) / s.fx * depth, dt)
+        val y = fy.f((s.cy - s.h / 2f) / s.fx * depth, dt)
+        val z = fz.f(depth, dt)
+        val lead = 0.05f                                   // look-ahead to offset camera + filter lag
+        head = floatArrayOf(x + (fx.dx * lead).coerceIn(-30f, 30f), y + (fy.dx * lead).coerceIn(-30f, 30f), z)
+        face = s; faceAt = now
     }
 
     fun drag(dxPx: Float) { dragDeg += dxPx * 0.35f; lastDrag = SystemClock.uptimeMillis() }
@@ -84,7 +105,7 @@ class HoloRenderer : GLSurfaceView.Renderer {
     fun status(): String {
         val src = when { manualHinge -> "ручной"; hingeSensor.isNaN() -> "нет датчика"; else -> "датчик" }
         return "Шарнир ${hinge.roundToInt()}° ($src)\n" +
-            "Лицо: ${if (fresh) "есть" else "нет"} · глаз ${eye[0].roundToInt()}, ${eye[1].roundToInt()}, ${eye[2].roundToInt()} мм\n" +
+            "Лицо: ${if (fresh) "есть" else "нет"} · до камеры ${head?.let { (it[2] / 10f).roundToInt() } ?: 0} см · глаз ${eye[0].roundToInt()}, ${eye[1].roundToInt()}, ${eye[2].roundToInt()} мм\n" +
             "Сгиб ${lastFold.roundToInt()} px · стена ${lastWall.roundToInt()} мм · пол ${lastFloor.roundToInt()} мм"
     }
 
@@ -130,13 +151,11 @@ class HoloRenderer : GLSurfaceView.Renderer {
         // eye from the front camera (sits near the top of the wall half)
         val f = face
         fresh = f != null && now - faceAt < 700
-        var tgt = if (f != null && fresh) {
+        val hd = head
+        var tgt = if (f != null && fresh && hd != null) {
             val camPos = wallDir * (wallLen - camFromTop)
-            val xn = (f.cx - f.w / 2f) / f.fx
-            val yn = (f.cy - f.h / 2f) / f.fx
-            val depth = (f.fx * ipd / f.ipdPx).coerceIn(150f, 800f)
             val right = V3(if (mirror) 1f else -1f, 0f, 0f)            // camera looks at us, so its right is our left
-            var p = camPos + (wallN + right * xn - wallDir * yn) * depth
+            var p = camPos + right * hd[0] - wallDir * hd[1] + wallN * hd[2]
             when (eyeMode) { 1 -> p = p + V3(-ipd / 2f, 0f, 0f); 2 -> p = p + V3(ipd / 2f, 0f, 0f) }
             p
         } else V3(0f, fixedH, fixedD)
@@ -145,13 +164,9 @@ class HoloRenderer : GLSurfaceView.Renderer {
         val inFront = tgt.dot(wallN)
         if (inFront < 30f) tgt = tgt + wallN * (30f - inFront)
         if (tgt.y < 30f) tgt = V3(tgt.x, 30f, tgt.z)
-        if (tracking && fresh) {
-            eye[0] = flt[0].f(tgt.x, dt); eye[1] = flt[1].f(tgt.y, dt); eye[2] = flt[2].f(tgt.z, dt)
-        } else {
-            val k = 0.06f
-            eye[0] += (tgt.x - eye[0]) * k; eye[1] += (tgt.y - eye[1]) * k; eye[2] += (tgt.z - eye[2]) * k
-            flt[0].reset(eye[0]); flt[1].reset(eye[1]); flt[2].reset(eye[2])
-        }
+        // camera frames arrive slower than we draw: glide between them
+        val k = if (tracking && fresh) 0.35f else 0.06f
+        eye[0] += (tgt.x - eye[0]) * k; eye[1] += (tgt.y - eye[1]) * k; eye[2] += (tgt.z - eye[2]) * k
         val pe = V3(eye[0], eye[1], eye[2])
 
         // spin
@@ -164,15 +179,15 @@ class HoloRenderer : GLSurfaceView.Renderer {
         dots.use()
         dots.f2("uRes", w.toFloat(), h.toFloat())
         dots.f("uFold", h - fold)
-        dots.f("uSp", 7.5f / mmPerPxY)
+        dots.f("uSp", 4.8f / mmPerPxY)
         glBindVertexArray(emptyVao); glDrawArrays(GL_TRIANGLES, 0, 3)
 
         // 2) scene through each half
         glEnable(GL_DEPTH_TEST); glClear(GL_DEPTH_BUFFER_BIT)
         // stand close to the hinge and fill the wall: most of the object then lands on the wall half,
         // and only the feet fall on the floor, where anamorphic stretching is strongest
-        val cz = minOf(floorLen * 0.3f, 24f)
-        fit = (wallLen * 0.85f / 62f).coerceIn(0.5f, 1.8f)
+        val cz = floorLen * 0.22f
+        fit = (wallLen * 0.68f / 62f).coerceIn(0.5f, 1.8f)
         val foldI = fold.roundToInt()
 
         offAxis(V3(-halfW, 0f, 0f), V3(halfW, 0f, 0f), V3(-halfW, 0f, 0f) + wallDir * wallLen, pe)
@@ -210,12 +225,12 @@ class HoloRenderer : GLSurfaceView.Renderer {
         // floor decals: contact shadow + emitter ring
         glEnable(GL_BLEND); glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA); glDepthMask(false)
         decal.use(); decal.mat("uVP", vp); decal.f("uTime", t); decal.v3("uWallN", wallN); decal.f2("uC", 0f, cz)
-        for (mode in 0..1) {
-            val r = if (mode == 0) 22f * s else 28f * s
+        for (mode in 0..2) {
+            val r = if (mode == 0) 22f * s else if (mode == 1) 27f * s else 33f * s
             Matrix.setIdentityM(m, 0)
             Matrix.translateM(m, 0, 0f, 0.2f + mode * 0.1f, cz)
             Matrix.scaleM(m, 0, r * 1.2f, 1f, r * 1.2f)
-            decal.mat("uM", m); decal.i("uMode", mode); decal.f("uR", r)
+            decal.mat("uM", m); decal.i("uMode", minOf(mode, 1)); decal.f("uR", r)
             quad.draw()
         }
         glDepthMask(true); glDisable(GL_BLEND)
@@ -247,7 +262,7 @@ class HoloRenderer : GLSurfaceView.Renderer {
 /** One Euro filter (Casiez et al.): strong smoothing when still, low lag when moving. Units: mm. */
 class OneEuro(private val minCut: Float = 0.6f, private val beta: Float = 0.02f, private val dCut: Float = 1f) {
     private var x = Float.NaN
-    private var dx = 0f
+    var dx = 0f; private set
     private fun a(cut: Float, dt: Float): Float { val r = 2f * Math.PI.toFloat() * cut * dt; return r / (r + 1f) }
     fun reset(v: Float) { x = v; dx = 0f }
     fun f(v: Float, dt0: Float): Float {

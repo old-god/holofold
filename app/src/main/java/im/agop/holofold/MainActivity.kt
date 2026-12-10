@@ -98,6 +98,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         renderer.mmPerPxY = 25.4f / dm.ydpi
         renderer.mirror = prefs.getBoolean("mirror", false)
         renderer.ipd = prefs.getFloat("ipd", 63f)
+        renderer.depthScale = prefs.getFloat("depth", 1f)
         renderer.camFromTop = prefs.getFloat("cam", 5f)
 
         glView = GLSurfaceView(this).apply {
@@ -215,6 +216,9 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         btn({ "Модель Z-up: " + if (zUp) "да" else "нет" }) { zUp = !zUp; lastObj?.let { loadObj(it) } }
         btn({ "Угол: " + if (renderer.manualHinge) "ручной" else "датчик" }) { renderer.manualHinge = !renderer.manualHinge }
         seek({ "Ручной угол: $it°" }, 80, 180, renderer.manualDeg.toInt()) { renderer.manualDeg = it.toFloat() }
+        seek({ "Коррекция расстояния: $it%" }, 60, 160, (renderer.depthScale * 100).toInt()) {
+            renderer.depthScale = it / 100f; prefs.edit().putFloat("depth", renderer.depthScale).apply()
+        }
         seek({ "Межзрачковое: $it мм" }, 50, 75, renderer.ipd.toInt()) {
             renderer.ipd = it.toFloat(); prefs.edit().putFloat("ipd", renderer.ipd).apply()
         }

@@ -81,7 +81,7 @@ void main(){
   float spec = pow(max(dot(reflect(-L, n), v), 0.0), 24.0);
   float rim = pow(1.0 - max(dot(n, v), 0.0), 2.5);
   float scan = 0.93 + 0.07 * sin(vW.y * 1.6 - uTime * 5.0);
-  vec3 c = uColor * (0.28 + 0.8 * dif) + vec3(0.9) * spec * 0.35 + vec3(0.3, 0.85, 1.0) * rim * 0.6;
+  vec3 c = uColor * (0.42 + 0.75 * dif) + vec3(0.9) * spec * 0.35 + vec3(0.3, 0.85, 1.0) * rim * 0.6;
   c = mix(c, uColor * 1.4, uEmit);
   o = vec4(c * scan, 1.0);
 }"""
@@ -119,7 +119,7 @@ void main(){
   vec2 q = vec2(gl_FragCoord.x - uRes.x * 0.5, gl_FragCoord.y - uFold);
   vec2 g = (fract(q / uSp + 0.5) - 0.5) * uSp;
   float a = 1.0 - smoothstep(uSp * 0.09, uSp * 0.14, length(g));
-  vec3 bg = vec3(0.016, 0.024, 0.047);
+  vec3 bg = gl_FragCoord.y < uFold ? vec3(0.055, 0.06, 0.075) : vec3(0.0);
   o = vec4(mix(bg, vec3(0.6, 0.72, 1.0), a * 0.6), 1.0);
 }"""
 }
