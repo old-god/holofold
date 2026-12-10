@@ -45,6 +45,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     private lateinit var glView: GLSurfaceView
     private lateinit var panel: View
     private lateinit var status: TextView
+    private lateinit var faceDot: View
     private var tracker: FaceTracker? = null
     private lateinit var sensors: SensorManager
     private var hinge: Sensor? = null
@@ -61,7 +62,14 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     }
 
     private val statusLoop = object : Runnable {
-        override fun run() { status.text = renderer.status(); ui.postDelayed(this, 250) }
+        override fun run() {
+            status.text = renderer.status()
+            faceDot.background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(if (!renderer.tracking) 0x80808080.toInt() else if (renderer.faceSeen) 0xFF3DDC84.toInt() else 0xFFFF5252.toInt())
+            }
+            ui.postDelayed(this, 250)
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -91,6 +99,8 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         root.addView(panel, FrameLayout.LayoutParams(-2, (dm.heightPixels * 0.45f).toInt(), Gravity.TOP or Gravity.START).apply {
             setMargins(24, 90, 24, 0)
         })
+        faceDot = View(this)
+        root.addView(faceDot, FrameLayout.LayoutParams(24, 24, Gravity.TOP or Gravity.END).apply { setMargins(0, 60, 48, 0) })
         setContentView(root)
         WindowCompat.getInsetsController(window, root).apply {
             hide(WindowInsetsCompat.Type.systemBars())
@@ -171,6 +181,9 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             })
         }
 
+        btn({ "Трекинг лица: " + if (renderer.tracking) "вкл" else "выкл (фикс. точка)" }) { renderer.tracking = !renderer.tracking }
+        seek({ "Фикс. глаз — высота: $it мм" }, 80, 500, renderer.fixedH.toInt()) { renderer.fixedH = it.toFloat() }
+        seek({ "Фикс. глаз — расстояние: $it мм" }, 120, 600, renderer.fixedD.toInt()) { renderer.fixedD = it.toFloat() }
         btn({ "Зеркало X: " + if (renderer.mirror) "вкл" else "выкл" }) {
             renderer.mirror = !renderer.mirror; prefs.edit().putBoolean("mirror", renderer.mirror).apply()
         }
