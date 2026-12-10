@@ -26,12 +26,13 @@ private fun rot(v: V3, rx: Float, ry: Float, rz: Float): V3 {
 }
 
 /** Build at the origin, then rotate (X, then Y, then Z) and move to (ox, oy, oz). */
-fun Geo.at(ox: Float, oy: Float, oz: Float, rx: Float = 0f, ry: Float = 0f, rz: Float = 0f, block: Geo.() -> Unit) {
+fun Geo.at(ox: Float, oy: Float, oz: Float, rx: Float = 0f, ry: Float = 0f, rz: Float = 0f,
+           sx: Float = 1f, sy: Float = 1f, sz: Float = 1f, block: Geo.() -> Unit) {
     val sub = Geo().apply(block).toArray()
     var i = 0
     while (i < sub.size) {
-        val p = rot(V3(sub[i], sub[i + 1], sub[i + 2]), rx, ry, rz)
-        val n = rot(V3(sub[i + 3], sub[i + 4], sub[i + 5]), rx, ry, rz)
+        val p = rot(V3(sub[i] * sx, sub[i + 1] * sy, sub[i + 2] * sz), rx, ry, rz)
+        val n = rot(V3(sub[i + 3] / sx, sub[i + 4] / sy, sub[i + 5] / sz).norm(), rx, ry, rz)
         vtx(V3(p.x + ox, p.y + oy, p.z + oz), n)
         i += 6
     }
@@ -89,9 +90,150 @@ fun Geo.roof(cx: Float, y0: Float, cz: Float, w: Float, d: Float, h: Float) {
 // ---------- catalogue ----------
 
 object Models {
-    val NAMES = listOf("Робот", "Ракета", "Ёлка", "Гриб", "Пингвин", "Кристалл", "Домик", "Планета")
+    val NAMES = listOf("Парень", "Девушка", "Бегунья", "Диджей", "Робот", "Ракета", "Ёлка", "Гриб", "Пингвин", "Кристалл", "Домик", "Планета")
 
-    fun build(): List<Model> = listOf(robot(), rocket(), tree(), mushroom(), penguin(), crystal(), house(), planet())
+    fun build(): List<Model> = listOf(
+        human("Парень", Look(skin = 0xf2c9a5, hair = 0x3a2a1e, top = 0x2f7fd6, bottom = 0x2c3550, shoes = 0xf2f2f2, hairStyle = 0)) { t, p ->
+            p.squat(0.4f + 0.4f * sin(t * 1.6f))
+            p.rSz = 150f; p.rEz = -25f + 22f * sin(t * 7f)
+            p.lSz = -8f; p.lEx = -10f
+            p.headTilt = 5f * sin(t * 1.6f); p.headYaw = 10f * sin(t * 0.7f)
+        },
+        human("Девушка", Look(skin = 0xf6d3b8, hair = 0x8a3b2a, top = 0xff5d8f, bottom = 0xff5d8f, shoes = 0xffffff, hairStyle = 1, skirt = true, blush = true)) { t, p ->
+            val w = t * 4.2f
+            p.squat(1.3f * (0.5f + 0.5f * sin(w * 2f)))
+            p.sway = 7f * sin(w); p.twist = 16f * sin(w)
+            p.lSz = -(75f + 55f * sin(w)); p.rSz = 75f - 55f * sin(w)
+            p.lEz = -35f; p.rEz = 35f
+            p.headTilt = -8f * sin(w); p.headYaw = 12f * sin(w * 0.5f)
+        },
+        human("Бегунья", Look(skin = 0xb9825a, hair = 0x16110e, top = 0x34d399, bottom = 0x1f2937, shoes = 0xff8a2a, hairStyle = 2, shorts = true)) { t, p ->
+            val w = t * 8f
+            p.lHip = -38f * sin(w); p.rHip = 38f * sin(w)
+            p.lKnee = 20f + 45f * max(0f, cos(w)); p.rKnee = 20f + 45f * max(0f, -cos(w))
+            p.lSx = 40f * sin(w); p.rSx = -40f * sin(w)
+            p.lEx = -80f; p.rEx = -80f
+            p.lift = 1.2f * kotlin.math.abs(sin(w)); p.lean = 8f
+            p.twist = 8f * sin(w); p.headTilt = 0f
+        },
+        human("Диджей", Look(skin = 0x8d5a3b, hair = 0x101014, top = 0x7f5cff, bottom = 0x15161c, shoes = 0xfff06a, hairStyle = 3, glasses = true)) { t, p ->
+            val w = t * 4.6f
+            p.squat(1.0f * (0.5f + 0.5f * sin(w * 2f)))
+            p.rSz = 165f; p.rEz = 10f * sin(w * 2f); p.rSx = -10f
+            p.lSx = -55f; p.lEx = -50f + 15f * sin(w * 2f); p.lSz = -10f
+            p.headTilt = 6f * sin(w); p.headNod = 10f * (0.5f + 0.5f * sin(w * 2f))
+            p.sway = 3f * sin(w)
+        },
+        robot(), rocket(), tree(), mushroom(), penguin(), crystal(), house(), planet())
+
+    // ---------- people ----------
+
+    class Look(
+        val skin: Int, val hair: Int, val top: Int, val bottom: Int, val shoes: Int,
+        /** 0 short, 1 long, 2 ponytail, 3 flat-top */
+        val hairStyle: Int, val skirt: Boolean = false, val shorts: Boolean = false,
+        val blush: Boolean = false, val glasses: Boolean = false
+    )
+
+    /** Joint angles in degrees. Rest pose: standing, arms down, facing +z. */
+    class Pose {
+        var drop = 0f; var lift = 0f; var lean = 0f; var sway = 0f; var twist = 0f
+        var headYaw = 0f; var headTilt = 0f; var headNod = 0f
+        var lSx = 0f; var lSz = 0f; var lEx = 0f; var lEz = 0f
+        var rSx = 0f; var rSz = 0f; var rEx = 0f; var rEz = 0f
+        var lHip = 0f; var lKnee = 0f; var rHip = 0f; var rKnee = 0f
+        /** Bend both knees so the pelvis drops by d mm while the feet stay planted. */
+        fun squat(d: Float) {
+            val a = Math.toDegrees(kotlin.math.acos((1f - d / 22f).coerceIn(-1f, 1f)).toDouble()).toFloat()
+            drop = d; lHip -= a; rHip -= a; lKnee += 2 * a; rKnee += 2 * a
+        }
+    }
+
+    private const val HIP_Y = 24f; private const val KNEE_Y = 13f; private const val LEG_X = 4.3f
+    private const val SH_X = 8.6f; private const val SH_Y = 39f; private const val EL_Y = 30.5f; private const val NECK_Y = 44f
+
+    private fun Geo.limb(x: Float, yTop: Float, len: Float, r: Float) {
+        cylinder(x, yTop - len, 0f, r, len, 14); sphere(x, yTop, 0f, r, 10); sphere(x, yTop - len, 0f, r, 10)
+    }
+
+    // groups: 0 torso, 1 head, 2/3 left arm upper/lower, 4/5 right arm, 6/7 left leg upper/lower, 8/9 right leg
+    private fun human(name: String, k: Look, pose: (Float, Pose) -> Unit) = model(name, { 0f }, { g, t, m ->
+        val p = Pose(); pose(t, p)
+        Matrix.translateM(m, 0, 0f, p.lift - p.drop, 0f)
+        rotAt(m, 0f, HIP_Y, 0f, p.lean, 1f, 0f, 0f)
+        if (g <= 5) { rotAt(m, 0f, HIP_Y, 0f, p.twist, 0f, 1f, 0f); rotAt(m, 0f, HIP_Y, 0f, p.sway, 0f, 0f, 1f) }
+        fun arm(sx: Float, ax: Float, az: Float, ex: Float, ez: Float, lower: Boolean) {
+            rotAt(m, sx, SH_Y, 0f, ax, 1f, 0f, 0f); rotAt(m, sx, SH_Y, 0f, az, 0f, 0f, 1f)
+            if (lower) { rotAt(m, sx, EL_Y, 0f, ex, 1f, 0f, 0f); rotAt(m, sx, EL_Y, 0f, ez, 0f, 0f, 1f) }
+        }
+        fun leg(x: Float, hip: Float, knee: Float, lower: Boolean) {
+            rotAt(m, x, HIP_Y, 0f, hip, 1f, 0f, 0f)
+            if (lower) rotAt(m, x, KNEE_Y, 0f, knee, 1f, 0f, 0f)
+        }
+        when (g) {
+            1 -> { rotAt(m, 0f, NECK_Y, 0f, p.headYaw, 0f, 1f, 0f); rotAt(m, 0f, NECK_Y, 0f, p.headTilt, 0f, 0f, 1f); rotAt(m, 0f, NECK_Y, 0f, p.headNod, 1f, 0f, 0f) }
+            2, 3 -> arm(-SH_X, p.lSx, p.lSz, p.lEx, p.lEz, g == 3)
+            4, 5 -> arm(SH_X, p.rSx, p.rSz, p.rEx, p.rEz, g == 5)
+            6, 7 -> leg(-LEG_X, p.lHip, p.lKnee, g == 7)
+            8, 9 -> leg(LEG_X, p.rHip, p.rKnee, g == 9)
+        }
+        0f
+    }) {
+        val legSkin = k.skirt || k.shorts
+        // torso
+        part(0, k.top) {
+            at(0f, 0f, 0f, sz = 0.72f) { lathe(listOf(0f to 23f, 6.6f to 23f, 7f to 27f, 6.2f to 32f, 7.8f to 38f, 6.4f to 41.2f, 2.6f to 42.6f, 0f to 42.6f), 24) }
+        }
+        part(0, k.bottom) {
+            if (k.skirt) at(0f, 0f, 0f, sz = 0.85f) { lathe(listOf(6.4f to 28.5f, 11.5f to 18.5f, 10.8f to 18f, 0f to 20f), 28) }
+            else at(0f, 0f, 0f, sz = 0.74f) { lathe(listOf(0f to 21f, 6.2f to 21.5f, 7.2f to 24f, 7f to 27.5f, 0f to 27.5f), 24) }
+        }
+        part(0, k.skin) { cylinder(0f, 41.5f, 0f, 2.3f, 4f, 12) }
+        // head
+        part(1, k.skin) {
+            sphere(0f, 51.5f, 0f, 8.6f, 22)
+            ellipsoid(-8.4f, 51f, 0f, 1.2f, 2f, 1.5f, 8); ellipsoid(8.4f, 51f, 0f, 1.2f, 2f, 1.5f, 8)
+            ellipsoid(0f, 50f, 8.4f, 0.9f, 0.8f, 0.9f, 8)
+        }
+        part(1, 0x1a1a22) { ellipsoid(-3.1f, 52f, 7.75f, 1.05f, 1.6f, 0.7f, 10); ellipsoid(3.1f, 52f, 7.75f, 1.05f, 1.6f, 0.7f, 10) }
+        part(1, 0xffffff, .6f) { sphere(-2.75f, 52.6f, 8.35f, 0.4f, 6); sphere(3.45f, 52.6f, 8.35f, 0.4f, 6) }
+        part(1, 0xb5484f) { ellipsoid(0f, 47.4f, 7.55f, 1.9f, 0.55f, 0.6f, 8) }
+        if (k.blush) part(1, 0xff9aa8) { ellipsoid(-5.2f, 49.4f, 6.3f, 1.5f, 0.9f, 0.5f, 8); ellipsoid(5.2f, 49.4f, 6.3f, 1.5f, 0.9f, 0.5f, 8) }
+        if (k.glasses) part(1, 0x101014) {
+            box(-3.2f, 50.6f, 8.3f, 4.6f, 2.8f, 0.8f); box(3.2f, 50.6f, 8.3f, 4.6f, 2.8f, 0.8f); box(0f, 51.8f, 8.3f, 2f, 0.6f, 0.6f)
+            box(-7.2f, 51.7f, 4f, 0.6f, 0.6f, 8.6f); box(7.2f, 51.7f, 4f, 0.6f, 0.6f, 8.6f)
+        }
+        part(1, k.hair) {
+            // dome over the top and back of the head; the face stays open
+            at(0f, 51.5f, 0f) { lathe((0..8).map { i -> val a = PI / 2 * i / 8; (cos(a) * 9.1).toFloat() to (sin(a) * 9.1 + 1.2).toFloat() }, 26) }
+            ellipsoid(0f, 50f, -2.6f, 8.9f, 7.6f, 7.2f, 16)
+            when (k.hairStyle) {
+                0 -> at(0f, 58f, 5.2f, rx = 18f) { ellipsoid(0f, 0f, 0f, 7.6f, 2.4f, 4.2f, 12) }
+                1 -> {
+                    at(0f, 57.6f, 5.4f, rx = 20f) { ellipsoid(0f, 0f, 0f, 8f, 2.6f, 4f, 12) }
+                    ellipsoid(0f, 40f, -5.2f, 7.6f, 12.5f, 3.4f, 14)
+                    ellipsoid(-8f, 46f, -0.5f, 2.2f, 8.5f, 4f, 10); ellipsoid(8f, 46f, -0.5f, 2.2f, 8.5f, 4f, 10)
+                }
+                2 -> {
+                    at(0f, 58f, 5f, rx = 16f) { ellipsoid(0f, 0f, 0f, 7.6f, 2.2f, 4f, 12) }
+                    sphere(0f, 58f, -8.5f, 2.6f, 10)
+                    at(0f, 57f, -9.5f, rx = 35f) { ellipsoid(0f, -7f, 0f, 2.6f, 8f, 2.4f, 10) }
+                }
+                else -> at(0f, 58.6f, 0f) { lathe(listOf(8.6f to 0f, 8.9f to 3f, 8f to 5.5f, 0f to 5.5f), 22) }
+            }
+        }
+        // arms
+        for ((gU, sx) in listOf(2 to -SH_X, 4 to SH_X)) {
+            part(gU, k.top) { limb(sx, SH_Y, SH_Y - EL_Y, 2.5f) }
+            part(gU + 1, k.skin) { limb(sx, EL_Y, 8f, 2.1f); sphere(sx, EL_Y - 9.4f, 0f, 2.5f, 10) }
+        }
+        // legs
+        for ((gU, lx) in listOf(6 to -LEG_X, 8 to LEG_X)) {
+            part(gU, if (k.skirt) k.skin else k.bottom) { limb(lx, HIP_Y, HIP_Y - KNEE_Y, if (k.skirt) 2.9f else 3.3f) }
+            part(gU + 1, if (legSkin) k.skin else k.bottom) { limb(lx, KNEE_Y, 9.5f, if (legSkin) 2.6f else 3f) }
+            part(gU + 1, k.shoes) { ellipsoid(lx, 2f, 1.6f, 3.2f, 2f, 5f, 10) }
+        }
+    }
 
     private class B {
         val parts = ArrayList<Part>()
