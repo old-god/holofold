@@ -32,7 +32,7 @@ class HoloRenderer : GLSurfaceView.Renderer {
     @Volatile var eyeMode = 0            // 0 between eyes, 1 left eye, 2 right eye
     @Volatile var autoSpin = true
     @Volatile var userScale = 1f
-    @Volatile var showRobot = true
+    @Volatile var modelIndex = 0          // Models.NAMES index; == NAMES.size → loaded .obj
     @Volatile var pendingObj: FloatArray? = null
     @Volatile var tracking = true
     @Volatile var fixedH = 220f          // eye height above the table, mm (tracking off)
@@ -62,7 +62,7 @@ class HoloRenderer : GLSurfaceView.Renderer {
     private lateinit var dots: Program
     private var emptyVao = 0
     private lateinit var quad: Mesh
-    private val parts = ArrayList<Part>()
+    private var models: List<Model> = emptyList()
     private var obj: Mesh? = null
     private var objData: FloatArray? = null
 
@@ -74,7 +74,6 @@ class HoloRenderer : GLSurfaceView.Renderer {
     private val rot = FloatArray(16)
     private val tr = FloatArray(16)
 
-    private class Part(val mesh: Mesh, val r: Float, val g: Float, val b: Float, val emit: Float, val group: Int)
 
     fun onFace(s: FaceTracker.Sample?) {
         if (s != null) { face = s; faceAt = SystemClock.uptimeMillis() }
@@ -97,7 +96,7 @@ class HoloRenderer : GLSurfaceView.Renderer {
         quad = Mesh(Geo().apply {
             quad(V3(-1f, 0f, -1f), V3(1f, 0f, -1f), V3(1f, 0f, 1f), V3(-1f, 0f, 1f), V3(0f, 1f, 0f))
         }.toArray())
-        parts.clear(); buildRobot()
+        models = Models.build()
         obj = objData?.let { Mesh(it) }
         glDisable(GL_CULL_FACE)
     }
@@ -223,59 +222,26 @@ class HoloRenderer : GLSurfaceView.Renderer {
 
         lit.use(); lit.mat("uVP", vp); lit.f("uTime", t); lit.v3("uEye", pe); lit.v3("uWallN", wallN)
         val o = obj
-        val robot = showRobot || o == null
-        val bob = if (robot) (sin(t * 2f) + 1f) * 0.4f else 0f
+        val idx = modelIndex
+        val useObj = idx >= models.size && o != null
+        val mdl = if (useObj) null else models[idx.coerceIn(0, models.size - 1)]
         Matrix.setIdentityM(base, 0)
-        Matrix.translateM(base, 0, 0f, bob, cz)
+        Matrix.translateM(base, 0, 0f, (mdl?.lift?.invoke(t) ?: 0f) * s, cz)
         Matrix.rotateM(base, 0, yaw, 0f, 1f, 0f)
         Matrix.scaleM(base, 0, s, s, s)
 
-        if (!robot && o != null) {
-            lit.mat("uM", base); lit.f3("uColor", 0.45f, 0.82f, 1f); lit.f("uEmit", 0f); o.draw()
+        if (mdl == null) {
+            lit.mat("uM", base); lit.f3("uColor", 0.45f, 0.82f, 1f); lit.f("uEmit", 0f); o?.draw()
             return
         }
-        val headYaw = sin(t * 0.9f) * 20f
-        val swing = sin(t * 2f) * 12f
-        for (p in parts) {
+        for (p in mdl.parts) {
             System.arraycopy(base, 0, m, 0, 16)
-            when (p.group) {
-                1 -> pivot(0f, 40.5f, 0f) { Matrix.rotateM(m, 0, headYaw, 0f, 1f, 0f) }
-                2 -> pivot(-17f, 27.5f, 0f) { Matrix.rotateM(m, 0, swing, 1f, 0f, 0f) }
-                3 -> pivot(17f, 27.5f, 0f) { Matrix.rotateM(m, 0, -swing, 1f, 0f, 0f) }
-            }
-            lit.mat("uM", m); lit.f3("uColor", p.r, p.g, p.b); lit.f("uEmit", p.emit)
+            val glow = mdl.anim(p.group, t, m)
+            lit.mat("uM", m); lit.f3("uColor", p.r, p.g, p.b); lit.f("uEmit", (p.emit + glow).coerceAtMost(1f))
             p.mesh.draw()
         }
     }
 
-    private inline fun pivot(x: Float, y: Float, z: Float, f: () -> Unit) {
-        Matrix.translateM(m, 0, x, y, z); f(); Matrix.translateM(m, 0, -x, -y, -z)
-    }
-
-    private fun part(group: Int, rgb: Int, emit: Float, build: Geo.() -> Unit) {
-        val g = Geo().apply(build)
-        parts += Part(Mesh(g.toArray()), (rgb shr 16 and 255) / 255f, (rgb shr 8 and 255) / 255f, (rgb and 255) / 255f, emit, group)
-    }
-
-    /** Original boxy droid, ~60 mm tall. Groups: 0 body, 1 head, 2/3 arms. */
-    private fun buildRobot() {
-        val u = 50f
-        fun Geo.b(x: Float, y: Float, z: Float, bw: Float, bh: Float, bd: Float) = box(x * u, y * u, z * u, bw * u, bh * u, bd * u)
-        part(0, 0x5a6f80, 0f) {
-            b(-.15f, 0f, .03f, .2f, .06f, .28f); b(.15f, 0f, .03f, .2f, .06f, .28f)
-            b(-.15f, .06f, 0f, .13f, .16f, .16f); b(.15f, .06f, 0f, .13f, .16f, .16f)
-            cylinder(0f, .6f * u, 0f, .06f * u, .05f * u)
-        }
-        part(0, 0x2fb8e6, 0f) { b(0f, .22f, 0f, .56f, .38f, .38f) }
-        part(0, 0xff8a2a, .5f) { b(0f, .32f, .19f, .3f, .15f, .025f) }
-        part(1, 0x58cff2, 0f) { b(0f, .65f, 0f, .52f, .32f, .42f) }
-        part(1, 0x0b1430, 0f) { b(0f, .73f, .21f, .4f, .13f, .025f) }
-        part(1, 0x7ff6ff, 1f) { sphere(-.09f * u, .785f * u, .225f * u, .035f * u); sphere(.09f * u, .785f * u, .225f * u, .035f * u) }
-        part(1, 0x8aa0b0, 0f) { cylinder(.14f * u, .97f * u, 0f, .015f * u, .14f * u) }
-        part(1, 0xff8a2a, .8f) { sphere(.14f * u, 1.15f * u, 0f, .04f * u) }
-        part(2, 0x2aa6d4, 0f) { b(-.34f, .28f, 0f, .1f, .28f, .13f); sphere(-.34f * u, .26f * u, 0f, .065f * u) }
-        part(3, 0x2aa6d4, 0f) { b(.34f, .28f, 0f, .1f, .28f, .13f); sphere(.34f * u, .26f * u, 0f, .065f * u) }
-    }
 }
 
 /** One Euro filter (Casiez et al.): strong smoothing when still, low lag when moving. Units: mm. */

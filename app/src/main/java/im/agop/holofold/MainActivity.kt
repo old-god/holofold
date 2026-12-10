@@ -53,6 +53,19 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     private val prefs by lazy { getSharedPreferences("holo", MODE_PRIVATE) }
     private var lastObj: Uri? = null
     private var zUp = false
+    private var hasObj = false
+    private var modelBtn: Button? = null
+    private lateinit var nameTag: TextView
+
+    private fun modelName() = Models.NAMES.getOrNull(renderer.modelIndex) ?: "своя .obj"
+
+    private fun nextModel(dir: Int) {
+        val n = Models.NAMES.size + if (hasObj) 1 else 0
+        renderer.modelIndex = ((renderer.modelIndex + dir) % n + n) % n
+        modelBtn?.text = "Модель: " + modelName()
+        nameTag.text = modelName(); nameTag.alpha = 1f
+        nameTag.animate().alpha(0f).setStartDelay(1200).setDuration(600).start()
+    }
 
     private val camPerm = registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
         if (ok) startTracker() else toast("Без камеры глаз фиксирован — эффект только из одной точки")
@@ -99,6 +112,10 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         root.addView(panel, FrameLayout.LayoutParams(-2, (dm.heightPixels * 0.45f).toInt(), Gravity.TOP or Gravity.START).apply {
             setMargins(24, 90, 24, 0)
         })
+        nameTag = TextView(this).apply {
+            setTextColor(0xFFCFE9FF.toInt()); textSize = 16f; alpha = 0f; setShadowLayer(8f, 0f, 0f, 0xFF000000.toInt())
+        }
+        root.addView(nameTag, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = 60 })
         faceDot = View(this)
         root.addView(faceDot, FrameLayout.LayoutParams(24, 24, Gravity.TOP or Gravity.END).apply { setMargins(0, 60, 48, 0) })
         setContentView(root)
@@ -138,6 +155,10 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             override fun onDown(e: MotionEvent) = true
             override fun onScroll(e1: MotionEvent?, e2: MotionEvent, dx: Float, dy: Float): Boolean {
                 renderer.drag(-dx); return true
+            }
+            override fun onFling(e1: MotionEvent?, e2: MotionEvent, vx: Float, vy: Float): Boolean {
+                if (kotlin.math.abs(vy) > kotlin.math.abs(vx) * 1.5f && kotlin.math.abs(vy) > 1200f) { nextModel(if (vy < 0) 1 else -1); return true }
+                return false
             }
             override fun onDoubleTap(e: MotionEvent): Boolean {
                 panel.visibility = if (panel.visibility == View.VISIBLE) View.GONE else View.VISIBLE
@@ -190,7 +211,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         btn({ "Глаз: " + arrayOf("между глаз", "левый", "правый")[renderer.eyeMode] }) { renderer.eyeMode = (renderer.eyeMode + 1) % 3 }
         btn({ "Вращение: " + if (renderer.autoSpin) "авто" else "стоп" }) { renderer.autoSpin = !renderer.autoSpin }
         btn({ "Открыть .obj" }) { openObj.launch(arrayOf("*/*")) }
-        btn({ "Показать: " + if (renderer.showRobot) "робот" else "модель" }) { renderer.showRobot = !renderer.showRobot }
+        modelBtn = btn({ "Модель: " + modelName() }) { nextModel(1) }
         btn({ "Модель Z-up: " + if (zUp) "да" else "нет" }) { zUp = !zUp; lastObj?.let { loadObj(it) } }
         btn({ "Угол: " + if (renderer.manualHinge) "ручной" else "датчик" }) { renderer.manualHinge = !renderer.manualHinge }
         seek({ "Ручной угол: $it°" }, 80, 180, renderer.manualDeg.toInt()) { renderer.manualDeg = it.toFloat() }
@@ -209,7 +230,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             try {
                 val data = contentResolver.openInputStream(uri)!!.use { ObjLoader.load(it, zUp) }
                 renderer.pendingObj = data
-                renderer.showRobot = false
+                renderer.modelIndex = Models.NAMES.size; hasObj = true
                 runOnUiThread { toast("Модель загружена: ${data.size / 18} треугольников") }
             } catch (e: Exception) {
                 runOnUiThread { toast("Не удалось прочитать OBJ: ${e.message}") }
